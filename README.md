@@ -8,7 +8,7 @@
 - **Récupération de la banque directement depuis le synthé** (Program Change + demande de dump pour les 128 patchs ; les dumps de 156 octets sont convertis d’après une banque de référence déjà importée).
 - Import / export SysEx (banque complète de Novation Components, patch seul), liste des 128 patchs avec recherche.
 - Édition du nom (16 caractères), annulation des modifications, envoi du patch dans le tampon d'édition du synthé.
-- Sauvegarde automatique en JSON lisible (`%APPDATA%/BassStation2Proto/BassStation2Patchs.json`).
+- Sauvegarde automatique en JSON lisible (`%APPDATA%/Bass Station 2 Lite Tools/BassStation2Patchs.json` (dossier unique ; les anciens fichiers de `BassStation2Proto` sont migrés au premier lancement)).
 - Interface FR / EN.
 
 ## Lancer / tester
