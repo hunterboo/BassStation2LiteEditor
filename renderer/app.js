@@ -80,7 +80,7 @@ function applyIncoming(p, v) {
 function handleSysex(d) {
   const M = I18N.M(), c = Codec.classify(d);
   if (!c) return;
-  if (pendingDump && c.kind === 'current') { const f = pendingDump; pendingDump = null; f(Uint8Array.from(d)); return; }
+  if (pendingDump && (c.kind === 'current' || c.kind === 'stored')) { const f = pendingDump; pendingDump = null; f(Uint8Array.from(d)); return; }
   if (c.kind === 'stored') { store.patches[c.n] = Uint8Array.from(d); store.orig[c.n] = Uint8Array.from(d); buildList(); persistSoon(); $('#lastIn').textContent = M.msgIn('SysEx patch ' + c.n); if (sel === c.n) render(); return; }
   if (d.length === Codec.STORED_LEN) {
     store.current = { raw: Uint8Array.from(d) }; store.orig.CUR = Uint8Array.from(d); $('#lastIn').textContent = M.gotCurrent(Codec.nameOf(d)); select('CUR'); return;
@@ -133,10 +133,10 @@ async function fetchBank() {
   }
   fetching = false; $('#btnFetch').textContent = M.btnFetch;
   const lens = new Set(Object.values(got).map(d => d.length));
-  let msg = abortFetch ? M.fetchStopped(ok) : M.fetchDone(ok, ko);
-  if (lens.size === 1 && lens.has(Codec.STORED_LEN)) {
-    for (const [n, d] of Object.entries(got)) { const x = Codec.toStored(d, +n); store.patches[n] = x; store.orig[n] = Uint8Array.from(x); }
-  } else if (ok) {
+  const lenTxt = Object.entries(Object.values(got).reduce((a, d) => (a[d.length] = (a[d.length] || 0) + 1, a), {})).map(([l, c]) => `${c}×${l}`).join(', ');
+  let msg = (abortFetch ? M.fetchStopped(ok) : M.fetchDone(ok, ko)) + (lenTxt ? ` [${lenTxt} o]` : '');
+  for (const [n, d] of Object.entries(got)) if (d.length === Codec.STORED_LEN) { const x = Codec.toStored(d, +n); store.patches[n] = x; store.orig[n] = Uint8Array.from(x); delete got[n]; }
+  if (Object.keys(got).length) {
     // dumps plus longs que 154 octets : position des octets supplementaires deduite d'apres les patchs de reference deja connus
     store.rawBank = got; $('#btnRaw').hidden = false;
     const pairs = Object.entries(got).filter(([n]) => store.orig[n] && got[n].length === 156).map(([n, d]) => ({ dump156: d, ref154: store.orig[n] }));
