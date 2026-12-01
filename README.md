@@ -2,9 +2,10 @@
 
 Éditeur de patchs et contrôleur MIDI pour le **Novation Bass Station 2** (Electron, Windows/macOS/Linux). Même architecture que *Mininova Editor Lite*.
 
-## Fonctions (v0.1)
+## Fonctions (v0.2)
 - Tous les contrôles MIDI documentés : CC 7 bits, CC 8 bits (MSB/LSB), NRPN — ~86 paramètres, envoyés **en direct** au synthé.
 - Réception des mouvements de potards du synthé (CC / NRPN) et du Program Change (« suivre le patch »).
+- **Récupération de la banque directement depuis le synthé** (Program Change + demande de dump pour les 128 patchs ; les dumps de 156 octets sont convertis d’après une banque de référence déjà importée).
 - Import / export SysEx (banque complète de Novation Components, patch seul), liste des 128 patchs avec recherche.
 - Édition du nom (16 caractères), annulation des modifications, envoi du patch dans le tampon d'édition du synthé.
 - Sauvegarde automatique en JSON lisible (`%APPDATA%/BassStation2Proto/BassStation2Patchs.json`).

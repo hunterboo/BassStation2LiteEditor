@@ -2,7 +2,7 @@
 /* Bass Station 2 Editor Lite - editeur de patchs + controleur MIDI (CC / NRPN) */
 const $ = s => document.querySelector(s);
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
-const APP_VERSION = '0.1';
+const APP_VERSION = '0.2';
 const { PARAMS } = Codec;
 const TAB_ORDER = ['osc', 'filt', 'lfo', 'perf', 'arp'];
 const SEC_ORDER = ['Osc 1', 'Osc 2', 'Osc 1+2', 'Sub Osc', 'Mixer', 'Filter', 'Amp Env', 'Mod Env', 'FX / VCA', 'LFO 1', 'LFO 2', 'Keyboard', 'Wheels', 'Aftertouch', 'Arp'];
@@ -15,6 +15,9 @@ const live = {};                         // valeurs des parametres hors dump (ex
 let sel = 0, tab = 'osc', filter = '';
 let midi = { access: null, inp: null, out: null };
 const rx = Codec.makeReceiver();
+let pendingDump = null, fetching = false, abortFetch = false;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const waitDump = ms => new Promise(res => { const f = v => { clearTimeout(t); res(v); }; const t = setTimeout(() => { if (pendingDump === f) { pendingDump = null; res(null); } }, ms); pendingDump = f; });
 
 const rawOf = k => k === 'CUR' ? (store.current && store.current.raw) : store.patches[k];
 const isMod = k => { const a = rawOf(k), o = store.orig[k]; if (!a) return false; if (!o) return false; return Buffer_ne(a, o); };
@@ -77,6 +80,7 @@ function applyIncoming(p, v) {
 function handleSysex(d) {
   const M = I18N.M(), c = Codec.classify(d);
   if (!c) return;
+  if (pendingDump && c.kind === 'current') { const f = pendingDump; pendingDump = null; f(Uint8Array.from(d)); return; }
   if (c.kind === 'stored') { store.patches[c.n] = Uint8Array.from(d); store.orig[c.n] = Uint8Array.from(d); buildList(); persistSoon(); $('#lastIn').textContent = M.msgIn('SysEx patch ' + c.n); if (sel === c.n) render(); return; }
   if (d.length === Codec.STORED_LEN) {
     store.current = { raw: Uint8Array.from(d) }; store.orig.CUR = Uint8Array.from(d); $('#lastIn').textContent = M.gotCurrent(Codec.nameOf(d)); select('CUR'); return;
@@ -108,6 +112,41 @@ async function initMidi() {
     midi.access = await navigator.requestMIDIAccess({ sysex: true });
     midi.access.onstatechange = bindPorts; bindPorts();
   } catch (e) { $('#midiState').textContent = I18N.M().midiDenied + e.message; }
+}
+
+// ---------------------------------------------------------------- recuperation de toute la banque depuis le synthe
+async function fetchBank() {
+  const M = I18N.M(), st = $('#storeState');
+  if (fetching) { abortFetch = true; return; }
+  if (!midi.inp || !midi.out) { $('#lastIn').textContent = M.fetchNoSynth; return; }
+  if (!confirm(M.fetchConfirm)) return;
+  fetching = true; abortFetch = false; $('#btnFetch').textContent = M.btnFetchStop;
+  const got = {}; let ok = 0, ko = 0;
+  for (let n = 0; n < 128 && !abortFetch; n++) {
+    $('#lastIn').textContent = M.fetchProgress(n, ok);
+    let d = null;
+    for (let tries = 0; tries < 2 && !d && !abortFetch; tries++) {
+      midi.out.send([0xC0 | chan(), n]); await sleep(120);
+      midi.out.send(Codec.REQUEST_CURRENT); d = await waitDump(1500);
+    }
+    if (d) { got[n] = d; ok++; } else ko++;
+  }
+  fetching = false; $('#btnFetch').textContent = M.btnFetch;
+  const lens = new Set(Object.values(got).map(d => d.length));
+  let msg = abortFetch ? M.fetchStopped(ok) : M.fetchDone(ok, ko);
+  if (lens.size === 1 && lens.has(Codec.STORED_LEN)) {
+    for (const [n, d] of Object.entries(got)) { const x = Codec.toStored(d, +n); store.patches[n] = x; store.orig[n] = Uint8Array.from(x); }
+  } else if (ok) {
+    // dumps plus longs que 154 octets : position des octets supplementaires deduite d'apres les patchs de reference deja connus
+    store.rawBank = got; $('#btnRaw').hidden = false;
+    const pairs = Object.entries(got).filter(([n]) => store.orig[n] && got[n].length === 156).map(([n, d]) => ({ dump156: d, ref154: store.orig[n] }));
+    const inf = pairs.length >= 8 ? Codec.inferInsert(pairs) : null;
+    if (inf && inf.ratio > 0.9) {
+      for (const [n, d] of Object.entries(got)) { const x = Codec.toStored(Codec.dropPair(d, inf.p), +n); store.patches[n] = x; store.orig[n] = Uint8Array.from(x); }
+      msg += ' ' + M.fetchLayout(inf.p, inf.ratio);
+    } else msg += ' ' + M.fetchNoRef;
+  }
+  $('#lastIn').textContent = msg; buildList(); persistSoon(); render();
 }
 
 // ---------------------------------------------------------------- liste des patchs
@@ -211,7 +250,11 @@ function wire() {
     const out = new Uint8Array(parts.length * Codec.STORED_LEN); parts.forEach((p, i) => out.set(p, i * Codec.STORED_LEN)); download('BassStation2_bank.syx', out);
   };
   $('#btnExportOne').onclick = () => { const r = rawOf(sel); if (r) download(`BS2_${sel === 'CUR' ? 'current' : key3(sel)}_${Codec.nameOf(r).replace(/[^\w-]+/g, '_')}.syx`, sel === 'CUR' ? Codec.toEditBuffer(r) : Codec.toStored(r, sel)); };
-  $('#btnRaw').onclick = () => { if (store.raw156) download('BS2_dump_brut_' + store.raw156.length + '.syx', store.raw156); };
+  $('#btnRaw').onclick = () => {
+    if (store.rawBank) { const ks = Object.keys(store.rawBank).map(Number).sort((a, b) => a - b); const parts = ks.map(k => store.rawBank[k]); const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } download('BS2_banque_brute_' + ks.length + '.syx', out); }
+    else if (store.raw156) download('BS2_dump_brut_' + store.raw156.length + '.syx', store.raw156);
+  };
+  $('#btnFetch').onclick = fetchBank;
   $('#btnRequest').onclick = () => { if (sendBytes(Codec.REQUEST_CURRENT, null)) $('#lastOut').textContent = I18N.M().msgOut(I18N.M().requested); };
   $('#btnSend').onclick = () => { const r = rawOf(sel); if (r && sendBytes(Codec.toEditBuffer(r), null)) $('#lastOut').textContent = I18N.M().msgOut(I18N.M().sent); };
   $('#btnRevert').onclick = () => { const o = store.orig[sel]; if (o) { rawOf(sel).set(o); persistSoon(); render(); } };

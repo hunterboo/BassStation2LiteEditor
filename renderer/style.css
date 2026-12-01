@@ -38,3 +38,4 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .tg{background:var(--bg3);border:1px solid var(--line);color:var(--dim);font-weight:400;padding:4px 10px}.tg.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
 .ctl.rx .v{color:var(--ok)}
 #foot{padding:6px 18px;border-top:1px solid var(--line);color:var(--dim);font-size:11px}
+button.blue{background:#2a5bd7}button:disabled{opacity:.5;cursor:default}
