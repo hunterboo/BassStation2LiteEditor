@@ -1,0 +1,232 @@
+'use strict';
+/* Bass Station 2 Editor Lite - editeur de patchs + controleur MIDI (CC / NRPN) */
+const $ = s => document.querySelector(s);
+const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
+const APP_VERSION = '0.1';
+const { PARAMS } = Codec;
+const TAB_ORDER = ['osc', 'filt', 'lfo', 'perf', 'arp'];
+const SEC_ORDER = ['Osc 1', 'Osc 2', 'Osc 1+2', 'Sub Osc', 'Mixer', 'Filter', 'Amp Env', 'Mod Env', 'FX / VCA', 'LFO 1', 'LFO 2', 'Keyboard', 'Wheels', 'Aftertouch', 'Arp'];
+const hex2 = b => b.toString(16).padStart(2, '0').toUpperCase();
+const key3 = n => String(n).padStart(3, '0');
+
+// ---------------------------------------------------------------- etat
+const store = { patches: {}, orig: {}, current: null, raw156: null };   // patches[n] = Uint8Array(154)
+const live = {};                         // valeurs des parametres hors dump (ex. Sustain)
+let sel = 0, tab = 'osc', filter = '';
+let midi = { access: null, inp: null, out: null };
+const rx = Codec.makeReceiver();
+
+const rawOf = k => k === 'CUR' ? (store.current && store.current.raw) : store.patches[k];
+const isMod = k => { const a = rawOf(k), o = store.orig[k]; if (!a) return false; if (!o) return false; return Buffer_ne(a, o); };
+function Buffer_ne(a, b) { if (a.length !== b.length) return true; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return true; return false; }
+const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 4096) s += String.fromCharCode.apply(null, u8.subarray(i, i + 4096)); return btoa(s); };
+
+// ---------------------------------------------------------------- stockage JSON
+function storeJson() {
+  const patches = {};
+  for (const n of Object.keys(store.patches).map(Number).sort((a, b) => a - b)) patches[key3(n)] = Codec.toObj(store.patches[n]);
+  return JSON.stringify({ version: 1, app: 'BassStation2EditorLite ' + APP_VERSION, count: Object.keys(patches).length, patches }, null, 2);
+}
+function loadStoreJson(text) {
+  const j = JSON.parse(text); let n = 0;
+  for (const [k, v] of Object.entries(j.patches || {})) {
+    const d = Codec.fromObj(v); if (d.length !== Codec.STORED_LEN) continue;
+    const i = parseInt(k, 10); store.patches[i] = d; store.orig[i] = Uint8Array.from(d); n++;
+  }
+  return n;
+}
+async function persist() {
+  const M = I18N.M();
+  if (!window.api) { $('#storeState').textContent = M.storeBrowser; return; }
+  const r = await window.api.writeStore(storeJson());
+  $('#storeState').textContent = r.ok ? M.storeSaved(Object.keys(store.patches).length, r.path) : M.storeFail(r.error);
+}
+let saveTimer = null; const persistSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(persist, 1200); };
+
+// ---------------------------------------------------------------- MIDI
+const chan = () => +$('#midiCh').value - 1;
+function sendBytes(bytes, label) {
+  if (!midi.out) { $('#lastOut').textContent = I18N.M().noOut; return false; }
+  midi.out.send(bytes);
+  if (label) $('#lastOut').textContent = I18N.M().msgOut(label);
+  return true;
+}
+function sendParam(p, v) {
+  if (!$('#live').checked || !midi.out) return;
+  for (const m of Codec.messages(p, v, chan())) midi.out.send(m);
+  $('#lastOut').textContent = I18N.M().msgOut(`${p.name} = ${Codec.labelOf(p, v)} (${p.type === 'nrpn' ? 'NRPN ' + p.num : 'CC ' + p.num})`);
+}
+function onMidi(ev) {
+  const d = ev.data, M = I18N.M();
+  if (d[0] === 0xF0) { handleSysex(d); return; }
+  const st = d[0] & 0xF0;
+  if (st === 0xC0 && (d[0] & 0x0F) === chan()) {
+    $('#lastIn').textContent = M.msgIn('Program Change ' + d[1]);
+    if ($('#follow').checked) select(d[1], true);
+  } else if (st === 0xB0 && (d[0] & 0x0F) === chan()) {
+    const r = rx(d[0], d[1], d[2]);
+    if (r) { applyIncoming(r.p, r.v); $('#lastIn').textContent = M.msgIn(`${r.p.name} = ${Codec.labelOf(r.p, Codec.clampRaw(r.p, r.v))}`); }
+  }
+}
+function applyIncoming(p, v) {
+  v = Codec.clampRaw(p, v);
+  const raw = rawOf(sel);
+  if (p.sx && raw) { if (Codec.writeRaw(p, raw, v)) { refreshMeta(); persistSoon(); } } else live[p.id] = v;
+  if (refs[p.id]) refs[p.id].set(v, true);
+}
+function handleSysex(d) {
+  const M = I18N.M(), c = Codec.classify(d);
+  if (!c) return;
+  if (c.kind === 'stored') { store.patches[c.n] = Uint8Array.from(d); store.orig[c.n] = Uint8Array.from(d); buildList(); persistSoon(); $('#lastIn').textContent = M.msgIn('SysEx patch ' + c.n); if (sel === c.n) render(); return; }
+  if (d.length === Codec.STORED_LEN) {
+    store.current = { raw: Uint8Array.from(d) }; store.orig.CUR = Uint8Array.from(d); $('#lastIn').textContent = M.gotCurrent(Codec.nameOf(d)); select('CUR'); return;
+  }
+  // dump courant de 156 octets (firmware observe) : l'agencement n'est pas confirme -> nom seulement + export brut
+  store.raw156 = Uint8Array.from(d);
+  $('#lastIn').textContent = M.got156(Codec.nameOf(d, 139), d.length); $('#btnRaw').hidden = false;
+}
+function bindPorts() {
+  const a = midi.access; if (!a) return; const M = I18N.M();
+  const fill = (sel_, ports, keep) => {
+    const cur = keep || sel_.value; sel_.innerHTML = '';
+    for (const p of ports) { const o = el('option', '', p.name); o.value = p.id; sel_.appendChild(o); }
+    if (ports.length) { const m = [...sel_.options].find(o => o.value === cur) || [...sel_.options].find(o => /bass\s*station/i.test(o.text)) || sel_.options[0]; sel_.value = m.value; }
+  };
+  const ins = [...a.inputs.values()], outs = [...a.outputs.values()];
+  fill($('#midiIn'), ins); fill($('#midiOut'), outs);
+  $('#midiState').textContent = (ins.length || outs.length) ? M.midiOk(ins.length, outs.length) : M.midiNone;
+  pickPorts();
+}
+function pickPorts() {
+  const a = midi.access; if (!a) return;
+  if (midi.inp) midi.inp.onmidimessage = null;
+  midi.inp = a.inputs.get($('#midiIn').value) || null; midi.out = a.outputs.get($('#midiOut').value) || null;
+  if (midi.inp) midi.inp.onmidimessage = onMidi;
+}
+async function initMidi() {
+  try {
+    midi.access = await navigator.requestMIDIAccess({ sysex: true });
+    midi.access.onstatechange = bindPorts; bindPorts();
+  } catch (e) { $('#midiState').textContent = I18N.M().midiDenied + e.message; }
+}
+
+// ---------------------------------------------------------------- liste des patchs
+function patchName(k) { const r = rawOf(k); return r ? Codec.nameOf(r) : ''; }
+function buildList() {
+  const ul = $('#list'); ul.innerHTML = ''; const f = filter.toLowerCase();
+  const keys = ['CUR', ...Array.from({ length: 128 }, (_, i) => i)];
+  for (const k of keys) {
+    if (k === 'CUR' && !store.current) continue;
+    const nm = patchName(k);
+    if (f && !(nm.toLowerCase().includes(f) || String(k) === f)) continue;
+    const li = el('li', (k === sel ? 'sel ' : '') + (nm ? '' : 'empty ') + (isMod(k) ? 'mod' : ''));
+    li.appendChild(el('b', '', k === 'CUR' ? '▶' : String(k))); li.appendChild(el('span', '', nm || '—'));
+    if (isMod(k)) li.appendChild(el('i', '', ' ●'));
+    li.onclick = () => select(k, false, true);
+    ul.appendChild(li);
+  }
+}
+function select(k, fromSynth, userClick) {
+  sel = k; buildList(); render();
+  const li = $('#list li.sel'); if (li) li.scrollIntoView({ block: 'nearest' });
+  if (userClick && $('#pcSel').checked && typeof k === 'number') sendBytes([0xC0 | chan(), k], 'Program Change ' + k);
+}
+function refreshMeta() {
+  const raw = rawOf(sel), M = I18N.M();
+  $('#pnum').textContent = sel === 'CUR' ? '▶' : M.patchNo(sel);
+  const pn = $('#pname'); if (document.activeElement !== pn) pn.value = raw ? Codec.nameOf(raw) : '';
+  pn.disabled = !raw; $('#pmod').textContent = isMod(sel) ? '● ' + M.modified : '';
+  $('#btnRevert').disabled = !isMod(sel); $('#btnSend').disabled = !raw; $('#btnExportOne').disabled = !raw;
+  buildList();
+}
+
+// ---------------------------------------------------------------- panneau de controles
+const refs = {};
+function valueOf(p) {
+  const raw = rawOf(sel);
+  if (p.sx && raw) return Codec.readRaw(p, raw);
+  return live[p.id] !== undefined ? live[p.id] : p.def;
+}
+function setValue(p, v) {
+  v = Codec.clampRaw(p, v);
+  const raw = rawOf(sel);
+  if (p.sx) { if (!raw) return; Codec.writeRaw(p, raw, v); refreshMeta(); persistSoon(); } else live[p.id] = v;
+  sendParam(p, v);
+}
+function control(p) {
+  const M = I18N.M(), box = el('div', 'ctl');
+  const n = el('div', 'n', p.name); box.appendChild(n);
+  const range = p.hi - p.lo;
+  const strLabels = p.labels && p.labels.some(l => isNaN(+l));
+  if (p.toggle) {
+    box.className = 'ctl sw'; const b = el('button', 'tg', ''); box.appendChild(b);
+    const set = (v, fromMidi) => { b.classList.toggle('on', v === p.hi); b.textContent = v === p.hi ? 'ON' : 'OFF'; b._v = v; };
+    b.onclick = () => { const v = b._v === p.hi ? p.lo : p.hi; set(v); setValue(p, v); };
+    refs[p.id] = { set, box }; return box;
+  }
+  if (range < 8 || (strLabels && range < 40)) {
+    box.className = 'ctl sw'; const s = document.createElement('select');
+    for (let v = p.lo; v <= p.hi; v++) { const o = el('option', '', Codec.labelOf(p, v)); o.value = v; s.appendChild(o); }
+    s.onchange = () => setValue(p, +s.value); box.appendChild(s);
+    refs[p.id] = { set: v => { s.value = v; }, box }; return box;
+  }
+  const r = document.createElement('input'); r.type = 'range'; r.min = p.lo; r.max = p.hi; r.step = 1; r.title = M.dblReset;
+  const val = el('div', 'v', '');
+  r.oninput = () => { val.textContent = Codec.labelOf(p, +r.value); setValue(p, +r.value); };
+  r.ondblclick = () => { r.value = p.def; r.oninput(); };
+  box.appendChild(r); box.appendChild(val);
+  refs[p.id] = { set: (v, fromMidi) => { r.value = v; val.textContent = Codec.labelOf(p, v); if (fromMidi) { box.classList.add('rx'); clearTimeout(box._t); box._t = setTimeout(() => box.classList.remove('rx'), 400); } }, box };
+  return box;
+}
+function render() {
+  const M = I18N.M(), panel = $('#panel'), tabs = $('#tabs');
+  tabs.innerHTML = '';
+  for (const t of TAB_ORDER) { const b = el('button', t === tab ? 'act' : '', M.tabs[t]); b.onclick = () => { tab = t; render(); }; tabs.appendChild(b); }
+  panel.innerHTML = ''; for (const k of Object.keys(refs)) delete refs[k];
+  const secs = {};
+  for (const p of PARAMS) if (p.tab === tab) (secs[p.sec] = secs[p.sec] || []).push(p);
+  const raw = rawOf(sel);
+  if (!raw && tab !== 'arp' && !PARAMS.some(p => !p.sx && p.tab === tab)) panel.appendChild(el('div', 'hint', M.empty));
+  const order = Object.keys(secs).sort((a, b) => SEC_ORDER.indexOf(a) - SEC_ORDER.indexOf(b));
+  for (const s of order) { const list = secs[s];
+    const sec = el('div', 'sec'); sec.appendChild(el('h3', '', M.secs[s] || s));
+    for (const p of list) { const c = control(p); sec.appendChild(c); refs[p.id].set(valueOf(p)); }
+    panel.appendChild(sec);
+  }
+  refreshMeta();
+}
+
+// ---------------------------------------------------------------- actions
+function addMessages(msgs) { let n = 0; for (const m of msgs) { const c = Codec.classify(m); if (c && c.kind === 'stored') { store.patches[c.n] = Uint8Array.from(m); store.orig[c.n] = Uint8Array.from(m); n++; } } return n; }
+const download = (name, bytes) => { if (window.api) return window.api.saveSyx(name, bytes, I18N.lang()); const a = el('a'); a.href = URL.createObjectURL(new Blob([bytes])); a.download = name; a.click(); };
+function wire() {
+  $('#btnImport').onclick = async () => {
+    const M = I18N.M(); const r = window.api ? await window.api.openSyx(I18N.lang()) : null; if (!r || !r.ok) return;
+    const n = addMessages(Codec.splitSyx(new Uint8Array(r.data)));
+    $('#lastIn').textContent = n ? M.imported(n, r.name) : M.importNone;
+    if (n) { persist(); if (!rawOf(sel)) sel = Math.min(...Object.keys(store.patches).map(Number)); render(); }
+  };
+  $('#btnExport').onclick = () => {
+    const parts = Object.keys(store.patches).map(Number).sort((a, b) => a - b).map(n => Codec.toStored(store.patches[n], n));
+    const out = new Uint8Array(parts.length * Codec.STORED_LEN); parts.forEach((p, i) => out.set(p, i * Codec.STORED_LEN)); download('BassStation2_bank.syx', out);
+  };
+  $('#btnExportOne').onclick = () => { const r = rawOf(sel); if (r) download(`BS2_${sel === 'CUR' ? 'current' : key3(sel)}_${Codec.nameOf(r).replace(/[^\w-]+/g, '_')}.syx`, sel === 'CUR' ? Codec.toEditBuffer(r) : Codec.toStored(r, sel)); };
+  $('#btnRaw').onclick = () => { if (store.raw156) download('BS2_dump_brut_' + store.raw156.length + '.syx', store.raw156); };
+  $('#btnRequest').onclick = () => { if (sendBytes(Codec.REQUEST_CURRENT, null)) $('#lastOut').textContent = I18N.M().msgOut(I18N.M().requested); };
+  $('#btnSend').onclick = () => { const r = rawOf(sel); if (r && sendBytes(Codec.toEditBuffer(r), null)) $('#lastOut').textContent = I18N.M().msgOut(I18N.M().sent); };
+  $('#btnRevert').onclick = () => { const o = store.orig[sel]; if (o) { rawOf(sel).set(o); persistSoon(); render(); } };
+  $('#pname').oninput = e => { const r = rawOf(sel); if (r) { Codec.setName(r, e.target.value.slice(0, 16)); persistSoon(); buildList(); $('#pmod').textContent = isMod(sel) ? '● ' + I18N.M().modified : ''; } };
+  $('#search').oninput = e => { filter = e.target.value.trim(); buildList(); };
+  $('#midiIn').onchange = $('#midiOut').onchange = pickPorts;
+  const ch = $('#midiCh'); for (let i = 1; i <= 16; i++) ch.appendChild(Object.assign(el('option', '', String(i)), { value: i }));
+  try { ch.value = localStorage.getItem('bs2.ch') || 1; } catch (e) {} ch.onchange = () => { try { localStorage.setItem('bs2.ch', ch.value); } catch (e) {} };
+  $('#langToggle').onclick = () => I18N.setLang(I18N.lang() === 'fr' ? 'en' : 'fr');
+  I18N.onChange(() => { I18N.apply(); $('#langToggle').textContent = I18N.lang() === 'fr' ? 'EN' : 'FR'; render(); bindPorts(); });
+}
+(async function main() {
+  wire(); I18N.apply(); $('#langToggle').textContent = I18N.lang() === 'fr' ? 'EN' : 'FR';
+  if (window.api) { const r = await window.api.readStore(); if (r.ok) { try { loadStoreJson(r.text); } catch (e) { console.error(e); } } }
+  const first = Object.keys(store.patches).map(Number).sort((a, b) => a - b)[0]; if (first !== undefined) sel = first;
+  $('#foot').textContent = 'Bass Station 2 Editor Lite v' + APP_VERSION;
+  buildList(); render(); initMidi();
+})();

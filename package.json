@@ -1,0 +1,17 @@
+{
+  "name": "bassstation2-editor-lite",
+  "productName": "Bass Station 2 Editor Lite",
+  "version": "0.1.0",
+  "description": "Éditeur de patchs et contrôleur MIDI pour le Novation Bass Station 2",
+  "main": "main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tools/selftest.js",
+    "build:win": "python3 build_win.py"
+  },
+  "devDependencies": {
+    "electron": "33.4.5",
+    "electron-packager": "17.1.2"
+  }
+}
