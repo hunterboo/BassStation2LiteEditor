@@ -28,7 +28,7 @@
       imported: (n, f) => `${n} patch(s) importé(s) depuis ${f}`, importNone: 'Aucun patch Bass Station 2 reconnu dans ce fichier.',
       gotCurrent: n => `Dump courant reçu : « ${n} »`,
       requested: 'Demande envoyée au synthé…', sent: 'Patch envoyé dans le tampon d\'édition', noOut: 'Aucune sortie MIDI sélectionnée',
-      nameEdit: 'Nom du patch (16 caractères max)', empty: 'Aucun patch. Importez une banque .syx exportée de Novation Components.',
+      nameEdit: 'Cliquez pour renommer le patch (16 caractères ASCII max)', nameLabel: 'Nom du patch (modifiable)', empty: 'Aucun patch. Importez une banque .syx exportée de Novation Components.',
       tabs: { osc: 'Oscillateurs / Mixer', filt: 'Filtre / Enveloppes', lfo: 'LFO', perf: 'Clavier / Molettes', arp: 'Arpégiateur' },
       secs: { 'Osc 1': 'Oscillateur 1', 'Osc 2': 'Oscillateur 2', 'Osc 1+2': 'Osc 1 + 2', 'Sub Osc': 'Sub Osc', 'Mixer': 'Mixer', 'Filter': 'Filtre', 'Mod Env': 'Enveloppe de modulation', 'Amp Env': 'Enveloppe d\'amplitude', 'FX / VCA': 'FX / VCA', 'LFO 1': 'LFO 1', 'LFO 2': 'LFO 2', 'Wheels': 'Molettes', 'Aftertouch': 'Aftertouch', 'Keyboard': 'Clavier', 'Arp': 'Arpégiateur' },
       msgIn: s => 'Reçu : ' + s, msgOut: s => 'Envoyé : ' + s, dblReset: 'Double-clic : valeur par défaut'
@@ -56,7 +56,7 @@
       imported: (n, f) => `${n} patch(es) imported from ${f}`, importNone: 'No Bass Station 2 patch recognised in this file.',
       gotCurrent: n => `Current dump received: "${n}"`,
       requested: 'Request sent to the synth…', sent: 'Patch sent to the edit buffer', noOut: 'No MIDI output selected',
-      nameEdit: 'Patch name (16 characters max)', empty: 'No patches. Import a .syx bank exported from Novation Components.',
+      nameEdit: 'Click to rename the patch (16 ASCII characters max)', nameLabel: 'Patch name (editable)', empty: 'No patches. Import a .syx bank exported from Novation Components.',
       tabs: { osc: 'Oscillators / Mixer', filt: 'Filter / Envelopes', lfo: 'LFO', perf: 'Keyboard / Wheels', arp: 'Arpeggiator' },
       secs: { 'Osc 1': 'Oscillator 1', 'Osc 2': 'Oscillator 2', 'Osc 1+2': 'Osc 1 + 2', 'Sub Osc': 'Sub Osc', 'Mixer': 'Mixer', 'Filter': 'Filter', 'Mod Env': 'Modulation envelope', 'Amp Env': 'Amplitude envelope', 'FX / VCA': 'FX / VCA', 'LFO 1': 'LFO 1', 'LFO 2': 'LFO 2', 'Wheels': 'Wheels', 'Aftertouch': 'Aftertouch', 'Keyboard': 'Keyboard', 'Arp': 'Arpeggiator' },
       msgIn: s => 'Received: ' + s, msgOut: s => 'Sent: ' + s, dblReset: 'Double-click: default value'
