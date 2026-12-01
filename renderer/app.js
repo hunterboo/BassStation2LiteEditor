@@ -122,6 +122,7 @@ async function fetchBank() {
   if (!confirm(M.fetchConfirm)) return;
   fetching = true; abortFetch = false; $('#btnFetch').textContent = M.btnFetchStop;
   const got = {}; let ok = 0, ko = 0;
+  const before = {}; for (const k of Object.keys(store.orig)) before[k] = store.orig[k];   // reference : banque deja connue
   for (let n = 0; n < 128 && !abortFetch; n++) {
     $('#lastIn').textContent = M.fetchProgress(n, ok);
     let d = null;
@@ -135,6 +136,11 @@ async function fetchBank() {
   const lens = new Set(Object.values(got).map(d => d.length));
   const lenTxt = Object.entries(Object.values(got).reduce((a, d) => (a[d.length] = (a[d.length] || 0) + 1, a), {})).map(([l, c]) => `${c}×${l}`).join(', ');
   let msg = (abortFetch ? M.fetchStopped(ok) : M.fetchDone(ok, ko)) + (lenTxt ? ` [${lenTxt} o]` : '');
+  const hdr = {}; for (const d of Object.values(got)) { const h = d[7] + '/' + d[8]; hdr[h] = (hdr[h] || 0) + 1; }
+  const hdrTxt = Object.keys(hdr).length > 3 ? '…' : Object.keys(hdr).join(' ');
+  let same = 0, cmp = 0; for (const [n, d] of Object.entries(got)) if (d.length === Codec.STORED_LEN && before[n]) { cmp++; let eq = true; for (let i = 9; i < 153 && eq; i++) if (d[i] !== before[n][i]) eq = false; if (eq) same++; }
+  if (cmp) msg += ` ${same}/${cmp} = ref.`;
+  msg += ` {7/8: ${hdrTxt}}`;
   for (const [n, d] of Object.entries(got)) if (d.length === Codec.STORED_LEN) { const x = Codec.toStored(d, +n); store.patches[n] = x; store.orig[n] = Uint8Array.from(x); delete got[n]; }
   if (Object.keys(got).length) {
     // dumps plus longs que 154 octets : position des octets supplementaires deduite d'apres les patchs de reference deja connus
