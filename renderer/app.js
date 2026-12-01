@@ -2,7 +2,7 @@
 /* Bass Station 2 Editor Lite - editeur de patchs + controleur MIDI (CC / NRPN) */
 const $ = s => document.querySelector(s);
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
-const APP_VERSION = '0.2';
+const APP_VERSION = '0.3';
 const { PARAMS } = Codec;
 const TAB_ORDER = ['osc', 'filt', 'lfo', 'perf', 'arp'];
 const SEC_ORDER = ['Osc 1', 'Osc 2', 'Osc 1+2', 'Sub Osc', 'Mixer', 'Filter', 'Amp Env', 'Mod Env', 'FX / VCA', 'LFO 1', 'LFO 2', 'Keyboard', 'Wheels', 'Aftertouch', 'Arp'];
@@ -155,9 +155,42 @@ async function fetchBank() {
   $('#lastIn').textContent = msg; buildList(); persistSoon(); render();
 }
 
+// ---------------------------------------------------------------- enregistrement des patchs modifies dans la memoire du synthe
+const modifiedList = () => Object.keys(store.patches).map(Number).filter(n => isMod(n)).sort((a, b) => a - b);
+function updateStoreBtn() { const n = modifiedList().length, b = $('#btnStore'); if (!b) return; b.textContent = I18N.M().btnStore + (n ? I18N.M().storeCount(n) : ''); b.disabled = !n; }
+async function storeModified() {
+  const M = I18N.M(), mods = modifiedList();
+  if (!mods.length) { $('#lastOut').textContent = M.storeNone; return; }
+  if (!midi.inp || !midi.out) { $('#lastOut').textContent = M.storeNoSynth; return; }
+  const list = mods.slice(0, 15).map(n => n + ' ' + patchName(n)).join(', ') + (mods.length > 15 ? ' …' : '');
+  if (!confirm(M.storeConfirm(mods.length, list))) return;
+  // 1) sauvegarde automatique des versions precedentes (celles du synthe) dans le dossier de donnees
+  let bakPath = '';
+  if (window.api && window.api.writeBackup) {
+    const parts = mods.map(n => Codec.toStored(store.orig[n], n)); const out = new Uint8Array(parts.length * Codec.STORED_LEN); parts.forEach((p, i) => out.set(p, i * Codec.STORED_LEN));
+    const d = new Date(), pad = x => String(x).padStart(2, '0');
+    const r = await window.api.writeBackup(`BS2_avant-store_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.syx`, out);
+    if (!r.ok) { $('#lastOut').textContent = M.storeFail(r.error); return; } bakPath = r.path;
+  }
+  fetching = true; $('#btnStore').disabled = true;
+  // 2) ecriture : dump "memorise" (octet 7 = 1, octet 8 = numero) pour chaque patch
+  for (let i = 0; i < mods.length; i++) { $('#lastOut').textContent = M.storeProgress(i + 1, mods.length); midi.out.send(Codec.toStored(store.patches[mods[i]], mods[i])); await sleep(300); }
+  // 3) verification : relecture de chaque patch (PC + demande de dump) et comparaison
+  let ok = 0; const bad = [];
+  for (let i = 0; i < mods.length; i++) {
+    const n = mods[i]; $('#lastOut').textContent = M.storeVerify(i + 1, mods.length);
+    let d = null; for (let t = 0; t < 2 && !d; t++) { midi.out.send([0xC0 | chan(), n]); await sleep(150); midi.out.send(Codec.REQUEST_CURRENT); d = await waitDump(1500); }
+    let same = !!d && d.length === Codec.STORED_LEN; if (same) for (let k = 9; k < 153; k++) if (d[k] !== store.patches[n][k]) { same = false; break; }
+    if (same) { store.orig[n] = Uint8Array.from(store.patches[n]); ok++; } else bad.push(n);
+  }
+  fetching = false; $('#lastOut').textContent = M.storeDone(ok, bad.length, bad.join(', '), bakPath);
+  persistSoon(); buildList(); render();
+}
+
 // ---------------------------------------------------------------- liste des patchs
 function patchName(k) { const r = rawOf(k); return r ? Codec.nameOf(r) : ''; }
 function buildList() {
+  updateStoreBtn();
   const ul = $('#list'); ul.innerHTML = ''; const f = filter.toLowerCase();
   const keys = ['CUR', ...Array.from({ length: 128 }, (_, i) => i)];
   for (const k of keys) {
@@ -181,7 +214,7 @@ function refreshMeta() {
   $('#pnum').textContent = sel === 'CUR' ? '▶' : M.patchNo(sel);
   const pn = $('#pname'); if (document.activeElement !== pn) pn.value = raw ? Codec.nameOf(raw) : '';
   pn.disabled = !raw; $('#pmod').textContent = isMod(sel) ? '● ' + M.modified : '';
-  $('#btnRevert').disabled = !isMod(sel); $('#btnSend').disabled = !raw; $('#btnExportOne').disabled = !raw;
+  $('#btnRevert').disabled = !isMod(sel); $('#btnSend').disabled = !raw;
   buildList();
 }
 
@@ -255,13 +288,11 @@ function wire() {
     const parts = Object.keys(store.patches).map(Number).sort((a, b) => a - b).map(n => Codec.toStored(store.patches[n], n));
     const out = new Uint8Array(parts.length * Codec.STORED_LEN); parts.forEach((p, i) => out.set(p, i * Codec.STORED_LEN)); download('BassStation2_bank.syx', out);
   };
-  $('#btnExportOne').onclick = () => { const r = rawOf(sel); if (r) download(`BS2_${sel === 'CUR' ? 'current' : key3(sel)}_${Codec.nameOf(r).replace(/[^\w-]+/g, '_')}.syx`, sel === 'CUR' ? Codec.toEditBuffer(r) : Codec.toStored(r, sel)); };
   $('#btnRaw').onclick = () => {
     if (store.rawBank) { const ks = Object.keys(store.rawBank).map(Number).sort((a, b) => a - b); const parts = ks.map(k => store.rawBank[k]); const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } download('BS2_banque_brute_' + ks.length + '.syx', out); }
     else if (store.raw156) download('BS2_dump_brut_' + store.raw156.length + '.syx', store.raw156);
   };
-  $('#btnFetch').onclick = fetchBank;
-  $('#btnRequest').onclick = () => { if (sendBytes(Codec.REQUEST_CURRENT, null)) $('#lastOut').textContent = I18N.M().msgOut(I18N.M().requested); };
+  $('#btnFetch').onclick = fetchBank; $('#btnStore').onclick = storeModified;
   $('#btnSend').onclick = () => { const r = rawOf(sel); if (r && sendBytes(Codec.toEditBuffer(r), null)) $('#lastOut').textContent = I18N.M().msgOut(I18N.M().sent); };
   $('#btnRevert').onclick = () => { const o = store.orig[sel]; if (o) { rawOf(sel).set(o); persistSoon(); render(); } };
   $('#pname').oninput = e => { const r = rawOf(sel); if (r) { Codec.setName(r, e.target.value.slice(0, 16)); persistSoon(); buildList(); $('#pmod').textContent = isMod(sel) ? '● ' + I18N.M().modified : ''; } };
@@ -270,7 +301,7 @@ function wire() {
   const ch = $('#midiCh'); for (let i = 1; i <= 16; i++) ch.appendChild(Object.assign(el('option', '', String(i)), { value: i }));
   try { ch.value = localStorage.getItem('bs2.ch') || 1; } catch (e) {} ch.onchange = () => { try { localStorage.setItem('bs2.ch', ch.value); } catch (e) {} };
   $('#langToggle').onclick = () => I18N.setLang(I18N.lang() === 'fr' ? 'en' : 'fr');
-  I18N.onChange(() => { I18N.apply(); $('#langToggle').textContent = I18N.lang() === 'fr' ? 'EN' : 'FR'; render(); bindPorts(); });
+  I18N.onChange(() => { I18N.apply(); updateStoreBtn(); $('#langToggle').textContent = I18N.lang() === 'fr' ? 'EN' : 'FR'; render(); bindPorts(); });
 }
 (async function main() {
   wire(); I18N.apply(); $('#langToggle').textContent = I18N.lang() === 'fr' ? 'EN' : 'FR';

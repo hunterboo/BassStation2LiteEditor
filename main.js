@@ -42,6 +42,12 @@ app.whenReady().then(() => {
       wroteOnce = true; fs.writeFileSync(JSON_FILE, text, 'utf8'); return { ok: true, path: JSON_FILE };
     } catch (e) { return { ok: false, error: String(e), path: JSON_FILE }; }
   });
+  ipcMain.handle('backup:write', (_e, name, data) => {
+    try {
+      const dir = path.join(DATA_DIR, 'backups'); fs.mkdirSync(dir, { recursive: true });
+      const f = path.join(dir, path.basename(name)); fs.writeFileSync(f, Buffer.from(data)); return { ok: true, path: f };
+    } catch (e) { return { ok: false, error: String(e) }; }
+  });
   const DLG_TXT = {
     fr: { openTitle: 'Importer un fichier SysEx Bass Station 2', saveTitle: 'Exporter en SysEx', all: 'Tous' },
     en: { openTitle: 'Import a Bass Station 2 SysEx file', saveTitle: 'Export to SysEx', all: 'All' }

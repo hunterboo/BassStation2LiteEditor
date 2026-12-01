@@ -39,3 +39,4 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .ctl.rx .v{color:var(--ok)}
 #foot{padding:6px 18px;border-top:1px solid var(--line);color:var(--dim);font-size:11px}
 button.blue{background:#2a5bd7}button:disabled{opacity:.5;cursor:default}
+button.warnbtn{background:transparent;border:1px solid var(--warn);color:var(--warn)}button.warnbtn:hover:not(:disabled){background:var(--warn);color:#1b1f27}
