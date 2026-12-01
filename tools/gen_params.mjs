@@ -48,4 +48,11 @@ function add(type, arr) {
   });
 }
 add('cc', control); add('nrpn', nrpn);
+// Controles hors patch (aucun octet dans le dump) : molette de modulation, volume, pitch bend, aftertouch de canal.
+const live = (id, type, num, name, lo, hi, def, spring) => out.push({ id, type, num, lsb: -1, bits: 7, name, tab: 'perf', sec: type === 'cc' && num === 7 ? 'Keyboard' : (type === 'at' ? 'Aftertouch' : 'Wheels'),
+  lo, hi, def, toggle: false, labels: null, sx: null, spring: !!spring });
+live('cc-1-mod-wheel', 'cc', 1, 'Mod Wheel', 0, 127, 0, false);
+live('cc-7-volume', 'cc', 7, 'Volume', 0, 127, 127, false);
+live('bend-pitch-bend', 'bend', 0, 'Pitch Bend', -8192, 8191, 0, true);
+live('at-channel-aftertouch', 'at', 0, 'Channel Aftertouch', 0, 127, 0, true);
 console.log("'use strict';\n/* GENERE par tools/gen_params.mjs a partir de BS2-Web (MIT) - ne pas editer a la main. */\nwindow.PARAMS = " + JSON.stringify(out) + ';');

@@ -6,7 +6,7 @@
   const PARAMS = root.PARAMS;
   const byId = Object.fromEntries(PARAMS.map(p => [p.id, p]));
   const byCC = {}, byNRPN = {}, byLSB = {};
-  for (const p of PARAMS) { if (p.type === 'cc') { byCC[p.num] = p; if (p.lsb >= 0) byLSB[p.lsb] = p; } else byNRPN[p.num] = p; }
+  for (const p of PARAMS) { if (p.type === 'cc') { byCC[p.num] = p; if (p.lsb >= 0) byLSB[p.lsb] = p; } else if (p.type === 'nrpn') byNRPN[p.num] = p; }
 
   const HEAD = [0xF0, 0x00, 0x20, 0x29, 0x00, 0x33];
   const STORED_LEN = 154, NAME_OFF = 137, NAME_LEN = 16;
@@ -54,7 +54,7 @@
     for (let i = 0; i < HEAD.length; i++) if (m[i] !== HEAD[i]) return null;
     if (m[m.length - 1] !== 0xF7) return null;
     if (m.length === STORED_LEN && m[7] === 0x01 && m[8] < 128) return { kind: 'stored', n: m[8] };
-    if (m.length >= STORED_LEN && m[7] === 0x00) return { kind: 'current', len: m.length };
+    if (m.length === STORED_LEN && m[7] === 0x00) return { kind: 'current' };
     return null;
   }
   function nameOf(d, off) {
@@ -69,27 +69,11 @@
   function toEditBuffer(d) { const o = Uint8Array.from(d); o[7] = 0; o[8] = 0; return o; }
   function toStored(d, n) { const o = Uint8Array.from(d); o[7] = 1; o[8] = n; return o; }
 
-  // ---- dumps de 156 octets (firmware recent) : 2 octets de plus que les 154 documentes. Leur position n'est pas documentee ;
-  // on la deduit en comparant avec des patchs de reference deja connus (banque importee) : on retire 2 octets a la position p
-  // qui redonne le plus d'octets identiques. Retourne le score total par position.
-  const dropPair = (d, p) => { const o = new Uint8Array(d.length - 2); o.set(d.subarray(0, p)); o.set(d.subarray(p + 2), p); return o; };
-  function inferInsert(pairs) {   // pairs : [{dump156, ref154}]
-    const tot = {}; let n = 0;
-    for (const { dump156, ref154 } of pairs) {
-      n++;
-      for (let p = 7; p <= 136; p++) {
-        const c = dropPair(dump156, p); let s = 0;
-        for (let i = 9; i < 153; i++) if (c[i] === ref154[i]) s++;
-        tot[p] = (tot[p] || 0) + s;
-      }
-    }
-    let best = -1, bp = -1; for (const [p, s] of Object.entries(tot)) if (s > best) { best = s; bp = +p; }
-    return { p: bp, ratio: n ? best / (n * 144) : 0 };
-  }
-
   // ---- messages MIDI d'un parametre (canal 0-15)
   function messages(p, v, ch) {
     ch = ch || 0; const cc = 0xB0 | ch;
+    if (p.type === 'bend') { const u = v + 8192; return [[0xE0 | ch, u & 0x7F, u >> 7]]; }
+    if (p.type === 'at') return [[0xD0 | ch, v]];
     if (p.type === 'nrpn') return [[cc, 99, 0], [cc, 98, p.num], [cc, 6, v]];
     if (p.bits === 8) return [[cc, p.num, v >> 1], [cc, p.lsb, (v & 1) ? 64 : 0]];
     return [[cc, p.num, v]];
@@ -127,6 +111,6 @@
   }
 
   const api = { PARAMS, byId, byCC, byNRPN, HEAD, STORED_LEN, NAME_OFF, NAME_LEN, REQUEST_CURRENT, readRaw, writeRaw, clampRaw, labelOf,
-    splitSyx, classify, nameOf, setName, toEditBuffer, toStored, dropPair, inferInsert, messages, makeReceiver, toObj, fromObj };
+    splitSyx, classify, nameOf, setName, toEditBuffer, toStored, messages, makeReceiver, toObj, fromObj };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Codec = api;
 })(typeof window !== 'undefined' ? window : globalThis);

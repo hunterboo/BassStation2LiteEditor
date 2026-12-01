@@ -2,7 +2,7 @@
 /* Bass Station 2 Editor Lite - editeur de patchs + controleur MIDI (CC / NRPN) */
 const $ = s => document.querySelector(s);
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
-const APP_VERSION = '0.3';
+const APP_VERSION = '0.4';
 const { PARAMS } = Codec;
 const TAB_ORDER = ['osc', 'filt', 'lfo', 'perf', 'arp'];
 const SEC_ORDER = ['Osc 1', 'Osc 2', 'Osc 1+2', 'Sub Osc', 'Mixer', 'Filter', 'Amp Env', 'Mod Env', 'FX / VCA', 'LFO 1', 'LFO 2', 'Keyboard', 'Wheels', 'Aftertouch', 'Arp'];
@@ -10,7 +10,7 @@ const hex2 = b => b.toString(16).padStart(2, '0').toUpperCase();
 const key3 = n => String(n).padStart(3, '0');
 
 // ---------------------------------------------------------------- etat
-const store = { patches: {}, orig: {}, current: null, raw156: null };   // patches[n] = Uint8Array(154)
+const store = { patches: {}, orig: {}, current: null };   // patches[n] = Uint8Array(154)
 const live = {};                         // valeurs des parametres hors dump (ex. Sustain)
 let sel = 0, tab = 'osc', filter = '';
 let midi = { access: null, inp: null, out: null };
@@ -57,7 +57,7 @@ function sendBytes(bytes, label) {
 function sendParam(p, v) {
   if (!$('#live').checked || !midi.out) return;
   for (const m of Codec.messages(p, v, chan())) midi.out.send(m);
-  $('#lastOut').textContent = I18N.M().msgOut(`${p.name} = ${Codec.labelOf(p, v)} (${p.type === 'nrpn' ? 'NRPN ' + p.num : 'CC ' + p.num})`);
+  $('#lastOut').textContent = I18N.M().msgOut(`${p.name} = ${Codec.labelOf(p, v)} (${p.type === 'nrpn' ? 'NRPN ' + p.num : p.type === 'cc' ? 'CC ' + p.num : p.type})`);
 }
 function onMidi(ev) {
   const d = ev.data, M = I18N.M();
@@ -85,9 +85,6 @@ function handleSysex(d) {
   if (d.length === Codec.STORED_LEN) {
     store.current = { raw: Uint8Array.from(d) }; store.orig.CUR = Uint8Array.from(d); $('#lastIn').textContent = M.gotCurrent(Codec.nameOf(d)); select('CUR'); return;
   }
-  // dump courant de 156 octets (firmware observe) : l'agencement n'est pas confirme -> nom seulement + export brut
-  store.raw156 = Uint8Array.from(d);
-  $('#lastIn').textContent = M.got156(Codec.nameOf(d, 139), d.length); $('#btnRaw').hidden = false;
 }
 function bindPorts() {
   const a = midi.access; if (!a) return; const M = I18N.M();
@@ -142,16 +139,7 @@ async function fetchBank() {
   if (cmp) msg += ` ${same}/${cmp} = ref.`;
   msg += ` {7/8: ${hdrTxt}}`;
   for (const [n, d] of Object.entries(got)) if (d.length === Codec.STORED_LEN) { const x = Codec.toStored(d, +n); store.patches[n] = x; store.orig[n] = Uint8Array.from(x); delete got[n]; }
-  if (Object.keys(got).length) {
-    // dumps plus longs que 154 octets : position des octets supplementaires deduite d'apres les patchs de reference deja connus
-    store.rawBank = got; $('#btnRaw').hidden = false;
-    const pairs = Object.entries(got).filter(([n]) => store.orig[n] && got[n].length === 156).map(([n, d]) => ({ dump156: d, ref154: store.orig[n] }));
-    const inf = pairs.length >= 8 ? Codec.inferInsert(pairs) : null;
-    if (inf && inf.ratio > 0.9) {
-      for (const [n, d] of Object.entries(got)) { const x = Codec.toStored(Codec.dropPair(d, inf.p), +n); store.patches[n] = x; store.orig[n] = Uint8Array.from(x); }
-      msg += ' ' + M.fetchLayout(inf.p, inf.ratio);
-    } else msg += ' ' + M.fetchNoRef;
-  }
+  const odd = Object.keys(got).length; if (odd) msg += ` (${odd} ${M.fetchBadLen})`;
   $('#lastIn').textContent = msg; buildList(); persistSoon(); render();
 }
 
@@ -252,6 +240,7 @@ function control(p) {
   const val = el('div', 'v', '');
   r.oninput = () => { val.textContent = Codec.labelOf(p, +r.value); setValue(p, +r.value); };
   r.ondblclick = () => { r.value = p.def; r.oninput(); };
+  if (p.spring) r.onchange = () => { r.value = p.def; r.oninput(); };   // pitch bend / aftertouch : retour au repos au relachement
   box.appendChild(r); box.appendChild(val);
   refs[p.id] = { set: (v, fromMidi) => { r.value = v; val.textContent = Codec.labelOf(p, v); if (fromMidi) { box.classList.add('rx'); clearTimeout(box._t); box._t = setTimeout(() => box.classList.remove('rx'), 400); } }, box };
   return box;
@@ -287,10 +276,6 @@ function wire() {
   $('#btnExport').onclick = () => {
     const parts = Object.keys(store.patches).map(Number).sort((a, b) => a - b).map(n => Codec.toStored(store.patches[n], n));
     const out = new Uint8Array(parts.length * Codec.STORED_LEN); parts.forEach((p, i) => out.set(p, i * Codec.STORED_LEN)); download('BassStation2_bank.syx', out);
-  };
-  $('#btnRaw').onclick = () => {
-    if (store.rawBank) { const ks = Object.keys(store.rawBank).map(Number).sort((a, b) => a - b); const parts = ks.map(k => store.rawBank[k]); const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } download('BS2_banque_brute_' + ks.length + '.syx', out); }
-    else if (store.raw156) download('BS2_dump_brut_' + store.raw156.length + '.syx', store.raw156);
   };
   $('#btnFetch').onclick = fetchBank; $('#btnStore').onclick = storeModified;
   $('#btnSend').onclick = () => { const r = rawOf(sel); if (r && sendBytes(Codec.toEditBuffer(r), null)) $('#lastOut').textContent = I18N.M().msgOut(I18N.M().sent); };
