@@ -1,7 +1,7 @@
 {
   "name": "bassstation2-editor-lite",
   "productName": "Bass Station 2 Editor Lite",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Éditeur de patchs et contrôleur MIDI pour le Novation Bass Station 2",
   "main": "main.js",
   "license": "MIT",
