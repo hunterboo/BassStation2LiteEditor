@@ -2,7 +2,7 @@
 /* Bass Station 2 Editor Lite - editeur de patchs + controleur MIDI (CC / NRPN) */
 const $ = s => document.querySelector(s);
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
-const APP_VERSION = '0.4.1';
+const APP_VERSION = '0.5.0';
 const { PARAMS } = Codec;
 const TAB_ORDER = ['osc', 'filt', 'lfo', 'perf', 'arp'];
 const SEC_ORDER = ['Osc 1', 'Osc 2', 'Osc 1+2', 'Sub Osc', 'Mixer', 'Filter', 'Amp Env', 'Mod Env', 'FX / VCA', 'LFO 1', 'LFO 2', 'Keyboard', 'Wheels', 'Aftertouch', 'Arp'];
@@ -16,6 +16,8 @@ let sel = 0, tab = 'osc', filter = '';
 let midi = { access: null, inp: null, out: null };
 const rx = Codec.makeReceiver();
 let pendingDump = null, fetching = false, abortFetch = false;
+let bufSel = null, syncTimer = null;     // bufSel : patch que le tampon d'edition du synthe est cense contenir
+const lastSent = {};                      // anti-boucle : horodatage du dernier envoi par parametre
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const waitDump = ms => new Promise(res => { const f = v => { clearTimeout(t); res(v); }; const t = setTimeout(() => { if (pendingDump === f) { pendingDump = null; res(null); } }, ms); pendingDump = f; });
 
@@ -54,9 +56,20 @@ function sendBytes(bytes, label) {
   if (label) $('#lastOut').textContent = I18N.M().msgOut(label);
   return true;
 }
+// ---- Edition directe : le tampon d'edition du synthe (patch en cours) suit les modifications de l'editeur.
+// Si le tampon contient un autre patch que celui qu'on edite, on y envoie d'abord le patch complet ; ensuite chaque
+// modification part en CC/NRPN. Rien n'est ecrit dans les memoires du synthe (voir « Enregistrer les patchs modifies »).
+function liveSync(k) {
+  const r = rawOf(k); if (!r || !midi.out) return false;
+  midi.out.send(Codec.toEditBuffer(r)); bufSel = k;
+  $('#lastOut').textContent = I18N.M().liveBuffer(k === 'CUR' ? Codec.nameOf(r) : Codec.nameOf(r) || String(k)); return true;
+}
 function sendParam(p, v) {
-  if (!$('#live').checked || !midi.out) return;
+  if (!$('#live').checked) return;
+  if (!midi.out) { $('#lastOut').textContent = I18N.M().noOut; return; }
+  if (bufSel !== sel) { if (rawOf(sel)) { liveSync(sel); return; } }
   for (const m of Codec.messages(p, v, chan())) midi.out.send(m);
+  lastSent[p.id] = Date.now();
   $('#lastOut').textContent = I18N.M().msgOut(`${p.name} = ${Codec.labelOf(p, v)} (${p.type === 'nrpn' ? 'NRPN ' + p.num : p.type === 'cc' ? 'CC ' + p.num : p.type})`);
 }
 function onMidi(ev) {
@@ -65,17 +78,23 @@ function onMidi(ev) {
   const st = d[0] & 0xF0;
   if (st === 0xC0 && (d[0] & 0x0F) === chan()) {
     $('#lastIn').textContent = M.msgIn('Program Change ' + d[1]);
+    bufSel = d[1];
     if ($('#follow').checked) select(d[1], true);
   } else if (st === 0xB0 && (d[0] & 0x0F) === chan()) {
     const r = rx(d[0], d[1], d[2]);
+    if (r && !$('#syncIn').checked) return;
     if (r) { applyIncoming(r.p, r.v); $('#lastIn').textContent = M.msgIn(`${r.p.name} = ${Codec.labelOf(r.p, Codec.clampRaw(r.p, r.v))}`); }
   }
 }
+// Un CC/NRPN du synthe (potard tourne sur la facade) met a jour l'affichage comme une edition utilisateur, SANS renvoi MIDI
+// (ecriture directe dans le patch, sans passer par setValue). Il s'applique au patch que le tampon du synthe est cense contenir.
+// Les messages recus juste apres un envoi du meme parametre sont ignores (echo eventuel).
 function applyIncoming(p, v) {
+  if (Date.now() - (lastSent[p.id] || 0) < 300) return;
   v = Codec.clampRaw(p, v);
-  const raw = rawOf(sel);
-  if (p.sx && raw) { if (Codec.writeRaw(p, raw, v)) { refreshMeta(); persistSoon(); } } else live[p.id] = v;
-  if (refs[p.id]) refs[p.id].set(v, true);
+  const key = (bufSel !== null && rawOf(bufSel)) ? bufSel : sel, raw = rawOf(key);
+  if (p.sx && raw) { if (Codec.writeRaw(p, raw, v)) { if (key === sel) refreshMeta(); else buildList(); persistSoon(); } } else live[p.id] = v;
+  if (key === sel && refs[p.id]) refs[p.id].set(v, true);
 }
 function handleSysex(d) {
   const M = I18N.M(), c = Codec.classify(d);
@@ -83,7 +102,7 @@ function handleSysex(d) {
   if (pendingDump && (c.kind === 'current' || c.kind === 'stored')) { const f = pendingDump; pendingDump = null; f(Uint8Array.from(d)); return; }
   if (c.kind === 'stored') { store.patches[c.n] = Uint8Array.from(d); store.orig[c.n] = Uint8Array.from(d); buildList(); persistSoon(); $('#lastIn').textContent = M.msgIn('SysEx patch ' + c.n); if (sel === c.n) render(); return; }
   if (d.length === Codec.STORED_LEN) {
-    store.current = { raw: Uint8Array.from(d) }; store.orig.CUR = Uint8Array.from(d); $('#lastIn').textContent = M.gotCurrent(Codec.nameOf(d)); select('CUR'); return;
+    store.current = { raw: Uint8Array.from(d) }; store.orig.CUR = Uint8Array.from(d); bufSel = 'CUR'; $('#lastIn').textContent = M.gotCurrent(Codec.nameOf(d)); select('CUR'); return;
   }
 }
 function bindPorts() {
@@ -195,14 +214,14 @@ function buildList() {
 function select(k, fromSynth, userClick) {
   sel = k; buildList(); render();
   const li = $('#list li.sel'); if (li) li.scrollIntoView({ block: 'nearest' });
-  if (userClick && $('#pcSel').checked && typeof k === 'number') sendBytes([0xC0 | chan(), k], 'Program Change ' + k);
+  if (userClick && $('#live').checked && typeof k === 'number' && midi.out) { sendBytes([0xC0 | chan(), k], 'Program Change ' + k); bufSel = k; }
 }
 function refreshMeta() {
   const raw = rawOf(sel), M = I18N.M();
   $('#pnum').textContent = sel === 'CUR' ? '▶' : M.patchNo(sel);
   const pn = $('#pname'); if (document.activeElement !== pn) pn.value = raw ? Codec.nameOf(raw) : '';
   pn.disabled = !raw; $('#pmod').textContent = isMod(sel) ? '● ' + M.modified : '';
-  $('#btnRevert').disabled = !isMod(sel); $('#btnSend').disabled = !raw;
+  $('#btnRevert').disabled = !isMod(sel);
   buildList();
 }
 
@@ -278,8 +297,7 @@ function wire() {
     const out = new Uint8Array(parts.length * Codec.STORED_LEN); parts.forEach((p, i) => out.set(p, i * Codec.STORED_LEN)); download('BassStation2_bank.syx', out);
   };
   $('#btnFetch').onclick = fetchBank; $('#btnStore').onclick = storeModified;
-  $('#btnSend').onclick = () => { const r = rawOf(sel); if (r && sendBytes(Codec.toEditBuffer(r), null)) $('#lastOut').textContent = I18N.M().msgOut(I18N.M().sent); };
-  $('#btnRevert').onclick = () => { const o = store.orig[sel]; if (o) { rawOf(sel).set(o); persistSoon(); render(); } };
+  $('#btnRevert').onclick = () => { const o = store.orig[sel]; if (o) { rawOf(sel).set(o); persistSoon(); render(); if ($('#live').checked) liveSync(sel); } };
   $('#pname').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
   $('#pname').onblur = () => refreshMeta();
   $('#pname').oninput = e => { const r = rawOf(sel); if (r) { Codec.setName(r, e.target.value.slice(0, 16)); persistSoon(); buildList(); $('#pmod').textContent = isMod(sel) ? '● ' + I18N.M().modified : ''; } };

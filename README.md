@@ -10,6 +10,7 @@ Includes a local database that enables integration with the Max4Live instrument 
 - SysEx import/export (full banks from Novation Components or individual patches); list of 128 patches with search functionality.
 - Interface available in French and English.
 - Full MIDI control: 7-bit CC, 8-bit CC (MSB/LSB), and NRPN — covering ~86 patch parameters, plus Mod Wheel (CC 1), Volume (CC 7), Pitch Bend, and Channel Aftertouch (which resets upon release), all sent **in real-time** to the synth.
+- **Live edit of the current patch** (v0.5): the first edit of a patch sends the full patch to the synth edit buffer, then each change goes out as CC/NRPN; clicking a patch sends a Program Change. Nothing is stored until you use "Store modified patches". The "Send current patch" button is removed.
 - Receives knob movements from the synth (via CC/NRPN) and Program Change messages ("follow patch" functionality
 
 ## Running / Testing
@@ -41,7 +42,8 @@ Dispose d'une base de données locale permettant son utilisation par l'instrumen
 - Import / export SysEx (banque complète de Novation Components, patch seul), liste des 128 patchs avec recherche.
 - Interface FR / EN.
 - Tous les contrôles MIDI : CC 7 bits, CC 8 bits (MSB/LSB), NRPN — ~86 paramètres de patch, plus Mod Wheel (CC 1), Volume (CC 7), Pitch Bend et Aftertouch de canal (retour au repos au relâchement), envoyés **en direct** au synthé.
-- Réception des mouvements de potards du synthé (CC / NRPN) et du Program Change (« suivre le patch »).
+- **Édition directe du patch en cours** (v0.5) : la 1re modification d'un patch envoie le patch complet dans le tampon d'édition du synthé, puis chaque réglage part en CC/NRPN ; un clic sur un patch envoie un Program Change. Rien n'est écrit en mémoire tant qu'on n'utilise pas « Enregistrer les patchs modifiés ». Le bouton « Envoyer le patch courant » est supprimé.
+- Suivi des potards : un CC/NRPN reçu met à jour le contrôle comme une édition manuelle, sans renvoi MIDI (anti-écho 300 ms), ainsi que le Program Change (« suivre le patch »).
 
 ## Lancer / tester
 ```
