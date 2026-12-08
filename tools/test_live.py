@@ -56,5 +56,9 @@ with sync_playwright() as p:
     # 10. direct desactive : rien envoye
     pg.evaluate("document.querySelector('#live').checked=false; window.__out.length=0; setValue(Codec.byId['cc-82-filter-resonance'],6)")
     chk('direct off',pg.evaluate("window.__out")==[])
+    # 11. Renvoyer au synthe : patch modifie -> dump tampon ; inactif si non modifie
+    pg.evaluate("sel=1; render(); window.__out.length=0; setValue(Codec.byId['cc-82-filter-resonance'],77); window.__out.length=0; document.querySelector('#btnResend').click()")
+    o=pg.evaluate("window.__out"); chk('Renvoyer au synthe : dump tampon',len(o)==1 and len(o[0])==154 and o[0][7]==0 and pg.evaluate("isMod(1)"))
+    chk('Renvoyer inactif si non modifie',pg.evaluate("const d=Uint8Array.from(store.orig[1]); store.patches[9]=Uint8Array.from(d); store.orig[9]=d; sel=9; render(); !isMod(9) && document.querySelector('#btnResend').disabled"))
     chk('pas d\'erreur JS',not errs); print(errs)
     b.close(); sys.exit(0 if ok else 1)

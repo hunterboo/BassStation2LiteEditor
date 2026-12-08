@@ -2,7 +2,7 @@
 /* Bass Station 2 Editor Lite - editeur de patchs + controleur MIDI (CC / NRPN) */
 const $ = s => document.querySelector(s);
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
-const APP_VERSION = '0.5.1';
+const APP_VERSION = '0.5.2';
 const { PARAMS } = Codec;
 const TAB_ORDER = ['osc', 'filt', 'lfo', 'perf', 'arp'];
 const SEC_ORDER = ['Osc 1', 'Osc 2', 'Osc 1+2', 'Sub Osc', 'Mixer', 'Filter', 'Amp Env', 'Mod Env', 'FX / VCA', 'LFO 1', 'LFO 2', 'Keyboard', 'Wheels', 'Aftertouch', 'Arp'];
@@ -120,7 +120,7 @@ function bindPorts() {
 function pickPorts() {
   const a = midi.access; if (!a) return;
   if (midi.inp) midi.inp.onmidimessage = null;
-  midi.inp = a.inputs.get($('#midiIn').value) || null; midi.out = a.outputs.get($('#midiOut').value) || null;
+  midi.inp = a.inputs.get($('#midiIn').value) || null; midi.out = a.outputs.get($('#midiOut').value) || null; if ($('#btnResend')) $('#btnResend').disabled = !isMod(sel) || !midi.out;
   if (midi.inp) midi.inp.onmidimessage = onMidi;
 }
 async function initMidi() {
@@ -222,6 +222,7 @@ function refreshMeta() {
   const pn = $('#pname'); if (document.activeElement !== pn) pn.value = raw ? Codec.nameOf(raw) : '';
   pn.disabled = !raw; $('#pmod').textContent = isMod(sel) ? '● ' + M.modified : '';
   $('#btnRevert').disabled = !isMod(sel);
+  $('#btnResend').disabled = !isMod(sel) || !midi.out;
   buildList();
 }
 
@@ -297,6 +298,7 @@ function wire() {
     const out = new Uint8Array(parts.length * Codec.STORED_LEN); parts.forEach((p, i) => out.set(p, i * Codec.STORED_LEN)); download('BassStation2_bank.syx', out);
   };
   $('#btnFetch').onclick = fetchBank; $('#btnStore').onclick = storeModified;
+  $('#btnResend').onclick = () => { if (isMod(sel)) liveSync(sel); };
   $('#btnRevert').onclick = () => { const o = store.orig[sel]; if (o) { rawOf(sel).set(o); persistSoon(); render(); if ($('#live').checked) liveSync(sel); } };
   $('#pname').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
   $('#pname').onblur = () => refreshMeta();
