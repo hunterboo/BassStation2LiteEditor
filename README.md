@@ -5,7 +5,7 @@ Includes a local database that enables integration with the Max4Live instrument 
 
 ## Features (v0.4.2)
 - **Retrieve the entire bank directly from the synth** (via Program Change + dump request for all 128 patches; synchronized with the displayed reference bank).
-- Automatic saving in a human-readable JSON format (`%APPDATA%/Bass Station 2 Lite Tools/BassStation2Patchs.json` — a single directory; legacy files from `BassStation2Proto` are migrated upon first launch).
+- Automatic saving in a human-readable JSON format (`%APPDATA%/Bass Station 2 Editor Lite/BassStation2Patchs.json` — a single directory, no longer `Bass Station 2 Lite Tools`; re-export your patches from the editor if needed).
 - **Patch editing**, **undo changes**, **send current patch** (to the synth’s edit buffer), and **save all modified patches** (writing to the synth’s memory, with an automatic backup to the `backups/` folder followed by a verification read-back).
 - SysEx import/export (full banks from Novation Components or individual patches); list of 128 patches with search functionality.
 - Interface available in French and English.
@@ -37,7 +37,7 @@ Dispose d'une base de données locale permettant son utilisation par l'instrumen
 
 ## Fonctions (v0.4.2)
 - **Récupération de la banque directement depuis le synthé** (Program Change + demande de dump pour les 128 patchs ; concordance avec la banque de référence affichée).
-- Sauvegarde automatique en JSON lisible (`%APPDATA%/Bass Station 2 Lite Tools/BassStation2Patchs.json` (dossier unique ; les anciens fichiers de `BassStation2Proto` sont migrés au premier lancement)).
+- Sauvegarde automatique en JSON lisible (`%APPDATA%/Bass Station 2 Editor Lite/BassStation2Patchs.json` — un seul dossier, plus `Bass Station 2 Lite Tools` ; réexportez vos patchs depuis l'éditeur si besoin).
 - **Édition des Patches**, **Annulation des modifications**, **Envoi de patch courant** (tampon d'édition du synthé) et **Enregistrer de tous les patchs modifiés** (écriture en mémoire du synthé, avec sauvegarde automatique dans `backups/` puis vérification par relecture).
 - Import / export SysEx (banque complète de Novation Components, patch seul), liste des 128 patchs avec recherche.
 - Interface FR / EN.
