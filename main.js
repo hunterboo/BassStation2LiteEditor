@@ -2,17 +2,11 @@ const { app, BrowserWindow, ipcMain, dialog, session, Menu } = require('electron
 const fs = require('fs');
 const path = require('path');
 
-// Un seul dossier pour tout : %APPDATA%/Bass Station 2 Lite Tools (patchs JSON a la racine, donnees Chromium dans /app)
-const DATA_DIR = path.join(app.getPath('appData'), 'Bass Station 2 Lite Tools');
+// Un seul dossier pour tout : %APPDATA%/Bass Station 2 Editor Lite (patchs JSON, sauvegardes et donnees Chromium)
+const DATA_DIR = path.join(app.getPath('appData'), 'Bass Station 2 Editor Lite');
 const JSON_FILE = path.join(DATA_DIR, 'BassStation2Patchs.json');
-app.setPath('userData', path.join(DATA_DIR, 'app'));   // avant 'ready' : remplace %APPDATA%/Bass Station 2 Editor Lite
-// migration unique depuis l'ancien dossier (v0.1-0.2)
-try {
-  const OLD = path.join(app.getPath('appData'), 'BassStation2Proto');
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  for (const f of ['BassStation2Patchs.json', 'BassStation2Patchs.bak.json'])
-    if (fs.existsSync(path.join(OLD, f)) && !fs.existsSync(path.join(DATA_DIR, f))) fs.copyFileSync(path.join(OLD, f), path.join(DATA_DIR, f));
-} catch (e) { /* sans gravite : l'appli repartira d'une banque vide */ }
+app.setPath('userData', DATA_DIR);
+try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) { /* sans gravite */ }
 let wroteOnce = false;
 
 function createWindow() {
