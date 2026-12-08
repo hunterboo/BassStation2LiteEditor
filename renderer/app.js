@@ -2,7 +2,7 @@
 /* Bass Station 2 Editor Lite - editeur de patchs + controleur MIDI (CC / NRPN) */
 const $ = s => document.querySelector(s);
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
-const APP_VERSION = '0.5.2';
+const APP_VERSION = '0.5.1';
 const { PARAMS } = Codec;
 const TAB_ORDER = ['osc', 'filt', 'lfo', 'perf', 'arp'];
 const SEC_ORDER = ['Osc 1', 'Osc 2', 'Osc 1+2', 'Sub Osc', 'Mixer', 'Filter', 'Amp Env', 'Mod Env', 'FX / VCA', 'LFO 1', 'LFO 2', 'Keyboard', 'Wheels', 'Aftertouch', 'Arp'];
@@ -15,7 +15,7 @@ const live = {};                         // valeurs des parametres hors dump (ex
 let sel = 0, tab = 'osc', filter = '';
 let midi = { access: null, inp: null, out: null };
 const rx = Codec.makeReceiver();
-let pendingDump = null, fetching = false, abortFetch = false, fastSink = null;
+let pendingDump = null, fetching = false, abortFetch = false;
 let bufSel = null, syncTimer = null;     // bufSel : patch que le tampon d'edition du synthe est cense contenir
 const lastSent = {};                      // anti-boucle : horodatage du dernier envoi par parametre
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -99,7 +99,6 @@ function applyIncoming(p, v) {
 function handleSysex(d) {
   const M = I18N.M(), c = Codec.classify(d);
   if (!c) return;
-  if (fastSink && c.kind === 'stored') { fastSink(c.n, Uint8Array.from(d)); return; }
   if (pendingDump && (c.kind === 'current' || c.kind === 'stored')) { const f = pendingDump; pendingDump = null; f(Uint8Array.from(d)); return; }
   if (c.kind === 'stored') { store.patches[c.n] = Uint8Array.from(d); store.orig[c.n] = Uint8Array.from(d); buildList(); persistSoon(); $('#lastIn').textContent = M.msgIn('SysEx patch ' + c.n); if (sel === c.n) render(); return; }
   if (d.length === Codec.STORED_LEN) {
@@ -140,23 +139,8 @@ async function fetchBank() {
   fetching = true; abortFetch = false; $('#btnFetch').textContent = M.btnFetchStop;
   const got = {}; let ok = 0, ko = 0;
   const before = {}; for (const k of Object.keys(store.orig)) before[k] = store.orig[k];   // reference : banque deja connue
-  // Mode rapide (comme Novation Components) : une requete 0x41 par patch, envoyees d'affilee ; le synthe repond en flux (~6 ms par patch)
-  let last = Date.now(); fastSink = (n, d) => { got[n] = d; last = Date.now(); };
-  try {
-    for (let round = 0; round < 3 && !abortFetch; round++) {
-      const miss = []; for (let n = 0; n < 128; n++) if (!got[n]) miss.push(n);
-      if (!miss.length) break;
-      $('#lastIn').textContent = M.fetchModeFast + ' — ' + M.fetchProgress(128 - miss.length, 128 - miss.length);
-      last = Date.now();
-      for (let i = 0; i < miss.length; i++) { midi.out.send(Codec.requestStored(miss[i])); if (i % 8 === 7) await sleep(4); }
-      const t0 = Date.now();
-      while (!abortFetch && Object.keys(got).length < 128 && Date.now() - last < 1200 && Date.now() - t0 < 8000) await sleep(40);
-    }
-  } finally { fastSink = null; }
-  ok = Object.keys(got).length; const fastOk = ok;
   for (let n = 0; n < 128 && !abortFetch; n++) {
-    if (got[n]) continue;
-    $('#lastIn').textContent = M.fetchModeSlow + ' — ' + M.fetchProgress(n, ok);
+    $('#lastIn').textContent = M.fetchProgress(n, ok);
     let d = null;
     for (let tries = 0; tries < 2 && !d && !abortFetch; tries++) {
       midi.out.send([0xC0 | chan(), n]); await sleep(120);
@@ -167,7 +151,7 @@ async function fetchBank() {
   fetching = false; $('#btnFetch').textContent = M.btnFetch;
   const lens = new Set(Object.values(got).map(d => d.length));
   const lenTxt = Object.entries(Object.values(got).reduce((a, d) => (a[d.length] = (a[d.length] || 0) + 1, a), {})).map(([l, c]) => `${c}×${l}`).join(', ');
-  let msg = (abortFetch ? M.fetchStopped(ok) : M.fetchDone(ok, ko)) + ` (${fastOk === 128 ? M.fetchModeFast : fastOk ? M.fetchModeFast + ' ' + fastOk + ' + ' + M.fetchModeSlow : M.fetchModeSlow})` + (lenTxt ? ` [${lenTxt} o]` : '');
+  let msg = (abortFetch ? M.fetchStopped(ok) : M.fetchDone(ok, ko)) + (lenTxt ? ` [${lenTxt} o]` : '');
   const hdr = {}; for (const d of Object.values(got)) { const h = d[7] + '/' + d[8]; hdr[h] = (hdr[h] || 0) + 1; }
   const hdrTxt = Object.keys(hdr).length > 3 ? '…' : Object.keys(hdr).join(' ');
   let same = 0, cmp = 0; for (const [n, d] of Object.entries(got)) if (d.length === Codec.STORED_LEN && before[n]) { cmp++; let eq = true; for (let i = 9; i < 153 && eq; i++) if (d[i] !== before[n][i]) eq = false; if (eq) same++; }

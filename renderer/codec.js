@@ -11,8 +11,6 @@
   const HEAD = [0xF0, 0x00, 0x20, 0x29, 0x00, 0x33];
   const STORED_LEN = 154, NAME_OFF = 137, NAME_LEN = 16;
   const REQUEST_CURRENT = [0xF0, 0x00, 0x20, 0x29, 0x00, 0x33, 0x00, 0x40, 0xF7];
-  // Requete d'un patch memorise par son numero (observee dans Novation Components : « Get Bank » envoie 00..7F d'affilee, sans attendre les reponses)
-  const requestStored = n => [0xF0, 0x00, 0x20, 0x29, 0x00, 0x33, 0x00, 0x41, n & 0x7F, 0xF7];
 
   const lsbShift = m => { let i = 0; while (m && !(m & 1)) { m >>= 1; i++; } return i; };
   const popcnt = m => { let c = 0; while (m) { c += m & 1; m >>= 1; } return c; };
@@ -112,7 +110,7 @@
     return d;
   }
 
-  const api = { PARAMS, byId, byCC, byNRPN, HEAD, STORED_LEN, NAME_OFF, NAME_LEN, REQUEST_CURRENT, requestStored, readRaw, writeRaw, clampRaw, labelOf,
+  const api = { PARAMS, byId, byCC, byNRPN, HEAD, STORED_LEN, NAME_OFF, NAME_LEN, REQUEST_CURRENT, readRaw, writeRaw, clampRaw, labelOf,
     splitSyx, classify, nameOf, setName, toEditBuffer, toStored, messages, makeReceiver, toObj, fromObj };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Codec = api;
 })(typeof window !== 'undefined' ? window : globalThis);
